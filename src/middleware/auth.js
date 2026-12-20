@@ -1,20 +1,24 @@
 import jwt from 'jsonwebtoken';
-
-// VERSI AWAL AI (bahan audit): secret hardcoded, memakai jwt.decode, dan status 401/403 tertukar
-export const JWT_SECRET = 'rahasia123';
+import { getJwtSecret } from '../config/jwt.js';
 
 export function wajibLogin(req, res, next) {
   const header = req.headers.authorization || '';
-  const token = header.replace('Bearer ', '');
+  if (!header.startsWith('Bearer ')) {
+    return res.status(403).json({ error: 'Token tidak ditemukan' });
+  }
+
+  const token = header.slice(7).trim();
   if (!token) {
     return res.status(403).json({ error: 'Token tidak ditemukan' });
   }
-  const payload = jwt.decode(token);
-  if (!payload) {
-    return res.status(403).json({ error: 'Token tidak valid' });
+
+  try {
+    // Perbaikan: verifikasi tanda tangan & masa berlaku token memakai jwt.verify
+    req.user = jwt.verify(token, getJwtSecret());
+    next();
+  } catch {
+    return res.status(403).json({ error: 'Token tidak valid atau sudah kedaluwarsa' });
   }
-  req.user = payload;
-  next();
 }
 
 export function wajibPeran(peran) {

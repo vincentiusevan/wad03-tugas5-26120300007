@@ -1,7 +1,9 @@
+import crypto from 'node:crypto';
 import express from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { JWT_SECRET, wajibLogin } from '../middleware/auth.js';
+import { getJwtExpiresIn, getJwtSecret } from '../config/jwt.js';
+import { wajibLogin } from '../middleware/auth.js';
 
 const BCRYPT_ROUNDS = 12;
 const POLA_EMAIL = /^\S+@\S+\.\S+$/;
@@ -28,7 +30,6 @@ export function createAuthRouter(db) {
       return res.status(409).json({ error: 'Email sudah terdaftar' });
     }
 
-    // Perbaikan: hash password dengan bcrypt (cost 12) dan paksa role 'user' (abaikan role dari client)
     const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
     const roleAman = 'user';
 
@@ -61,8 +62,13 @@ export function createAuthRouter(db) {
       return res.status(401).json({ error: 'Password salah' });
     }
 
-    const token = jwt.sign({ sub: user.id, role: user.role }, JWT_SECRET);
-    res.json({ token });
+    // Perbaikan: ambil secret dari environment variable dan beri masa berlaku pendek (expiresIn)
+    const token = jwt.sign(
+      { sub: user.id, role: user.role, jti: crypto.randomUUID() },
+      getJwtSecret(),
+      { expiresIn: getJwtExpiresIn() }
+    );
+    res.json({ token, expiresIn: getJwtExpiresIn() });
   });
 
   router.post('/logout', wajibLogin, (_req, res) => {
