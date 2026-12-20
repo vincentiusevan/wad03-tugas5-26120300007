@@ -1,5 +1,8 @@
 import express from 'express';
 import { getDb, runMigrations } from './db.js';
+import { wajibLogin } from './middleware/auth.js';
+import { createAdminRouter } from './routes/admin.js';
+import { createAuthRouter } from './routes/auth.js';
 
 export function createApp({ db } = {}) {
   const database = db || getDb();
@@ -12,14 +15,17 @@ export function createApp({ db } = {}) {
     res.json({ status: 'ok' });
   });
 
-  app.get('/api/tasks', (_req, res) => {
+  app.use('/api/auth', createAuthRouter(database));
+  app.use('/api/admin', createAdminRouter(database));
+
+  app.get('/api/tasks', wajibLogin, (req, res) => {
     const rows = database
-      .prepare('SELECT id, user_id, judul, selesai, created_at FROM tasks ORDER BY id DESC')
-      .all();
+      .prepare('SELECT id, user_id, judul, selesai, created_at FROM tasks WHERE user_id = ? ORDER BY id DESC')
+      .all(req.user.sub);
     res.json(rows.map((r) => ({ ...r, selesai: Boolean(r.selesai) })));
   });
 
-  app.get('/api/tasks/:id', (req, res) => {
+  app.get('/api/tasks/:id', wajibLogin, (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
       return res.status(400).json({ error: 'ID tugas tidak valid' });
@@ -33,24 +39,21 @@ export function createApp({ db } = {}) {
     res.json({ ...row, selesai: Boolean(row.selesai) });
   });
 
-  app.post('/api/tasks', (req, res) => {
-    const { judul, user_id: userId } = req.body || {};
+  app.post('/api/tasks', wajibLogin, (req, res) => {
+    const { judul } = req.body || {};
     if (typeof judul !== 'string' || judul.trim().length < 3) {
       return res.status(400).json({ error: 'Judul tugas wajib diisi minimal 3 karakter' });
     }
-    if (!Number.isInteger(Number(userId))) {
-      return res.status(400).json({ error: 'user_id wajib berupa angka yang valid' });
-    }
     const result = database
       .prepare('INSERT INTO tasks (user_id, judul, selesai) VALUES (?, ?, 0)')
-      .run(Number(userId), judul.trim());
+      .run(req.user.sub, judul.trim());
     const baru = database
       .prepare('SELECT id, user_id, judul, selesai, created_at FROM tasks WHERE id = ?')
       .get(result.lastInsertRowid);
     res.status(201).json({ ...baru, selesai: Boolean(baru.selesai) });
   });
 
-  app.put('/api/tasks/:id', (req, res) => {
+  app.put('/api/tasks/:id', wajibLogin, (req, res) => {
     const id = Number(req.params.id);
     const { judul, selesai } = req.body || {};
     if (!Number.isInteger(id) || id <= 0) {
@@ -59,7 +62,7 @@ export function createApp({ db } = {}) {
     if (typeof judul !== 'string' || judul.trim().length < 3) {
       return res.status(400).json({ error: 'Judul tugas wajib diisi minimal 3 karakter' });
     }
-    const existing = database.prepare('SELECT id FROM tasks WHERE id = ?').get(id);
+    const existing = database.prepare('SELECT id, user_id FROM tasks WHERE id = ?').get(id);
     if (!existing) {
       return res.status(404).json({ error: 'Tugas tidak ditemukan' });
     }
@@ -72,7 +75,7 @@ export function createApp({ db } = {}) {
     res.json({ ...updated, selesai: Boolean(updated.selesai) });
   });
 
-  app.delete('/api/tasks/:id', (req, res) => {
+  app.delete('/api/tasks/:id', wajibLogin, (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
       return res.status(400).json({ error: 'ID tugas tidak valid' });
