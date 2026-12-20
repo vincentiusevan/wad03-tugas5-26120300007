@@ -1,0 +1,76 @@
+@baseUrl = http://localhost:3000
+
+### 1. Health check
+GET {{baseUrl}}/api/health
+
+### 2. Register pengguna biasa (mencoba kirim role admin — server tetap memaksa 'user')
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{
+  "nama": "Vincentius Evan",
+  "email": "evan@cakrawala.ac.id",
+  "password": "UserPassword#123",
+  "role": "admin"
+}
+
+### 3. Login gagal (email tidak terdaftar — pesan seragam 401)
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "tidakada@cakrawala.ac.id",
+  "password": "UserPassword#123"
+}
+
+### 4. Login pengguna biasa (simpan token untuk request berikutnya)
+# @name loginUser
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "evan@cakrawala.ac.id",
+  "password": "UserPassword#123"
+}
+
+### 5. Endpoint khusus admin TANPA token -> 401 Unauthorized
+GET {{baseUrl}}/api/admin/users
+
+### 6. Endpoint khusus admin memakai token USER (non-admin) -> 403 Forbidden
+GET {{baseUrl}}/api/admin/users
+Authorization: Bearer {{loginUser.response.body.token}}
+
+### 7. Login akun admin (di-seed lewat npm run seed dari .env)
+# @name loginAdmin
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "admin@cakrawala.ac.id",
+  "password": "<ISI_PASSWORD_ADMIN_DARI_ENV>"
+}
+
+### 8. Endpoint khusus admin memakai token ADMIN -> 200 OK
+GET {{baseUrl}}/api/admin/users
+Authorization: Bearer {{loginAdmin.response.body.token}}
+
+### 9. CRUD: Buat tugas baru (201 Created)
+POST {{baseUrl}}/api/tasks
+Authorization: Bearer {{loginUser.response.body.token}}
+Content-Type: application/json
+
+{
+  "judul": "Menyelesaikan audit autentikasi Tugas 5"
+}
+
+### 10. CRUD: Ambil daftar tugas pengguna (200 OK)
+GET {{baseUrl}}/api/tasks
+Authorization: Bearer {{loginUser.response.body.token}}
+
+### 11. Logout (mencabut token JWT di server -> 200 OK)
+POST {{baseUrl}}/api/auth/logout
+Authorization: Bearer {{loginUser.response.body.token}}
+
+### 12. Coba akses /api/auth/me memakai token yang sudah logout -> 401 Unauthorized
+GET {{baseUrl}}/api/auth/me
+Authorization: Bearer {{loginUser.response.body.token}}
