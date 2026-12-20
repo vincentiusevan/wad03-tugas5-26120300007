@@ -1,15 +1,25 @@
 import crypto from 'node:crypto';
 import express from 'express';
 import bcrypt from 'bcryptjs';
+import rateLimit from 'express-rate-limit';
 import jwt from 'jsonwebtoken';
 import { getJwtExpiresIn, getJwtSecret } from '../config/jwt.js';
-import { wajibLogin } from '../middleware/auth.js';
 
 const BCRYPT_ROUNDS = 12;
 const POLA_EMAIL = /^\S+@\S+\.\S+$/;
+// Hash dummy agar waktu respons login tetap konsisten walau email tidak terdaftar
+const DUMMY_HASH = bcrypt.hashSync('dummy_password_for_timing_safety', BCRYPT_ROUNDS);
 
-export function createAuthRouter(db) {
+export function createAuthRouter(db, wajibLogin, { loginRateLimitMax = 20 } = {}) {
   const router = express.Router();
+
+  const loginLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: loginRateLimitMax,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { error: 'Terlalu banyak percobaan login, silakan coba lagi nanti' },
+  });
 
   router.post('/register', async (req, res) => {
     const { nama, email, password } = req.body || {};
@@ -45,34 +55,59 @@ export function createAuthRouter(db) {
     });
   });
 
-  router.post('/login', async (req, res) => {
+  router.post('/login', loginLimiter, async (req, res) => {
     const { email, password } = req.body || {};
-    if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
+    if (
+      typeof email !== 'string' ||
+      typeof password !== 'string' ||
+      !email.trim() ||
+      !password
+    ) {
       return res.status(400).json({ error: 'Email dan kata sandi wajib diisi' });
     }
 
     const emailBersih = email.trim().toLowerCase();
     const user = db.prepare('SELECT * FROM users WHERE email = ?').get(emailBersih);
-    if (!user) {
-      return res.status(401).json({ error: 'Email tidak terdaftar' });
+
+    // Pesan galat seragam & perbandingan konstan agar tidak membocorkan keberadaan email
+    const hashTarget = user ? user.password_hash : DUMMY_HASH;
+    const cocok = await bcrypt.compare(password, hashTarget);
+
+    if (!user || !cocok) {
+      return res.status(401).json({ error: 'Email atau password salah' });
     }
 
-    const cocok = await bcrypt.compare(password, user.password_hash);
-    if (!cocok) {
-      return res.status(401).json({ error: 'Password salah' });
-    }
-
-    // Perbaikan: ambil secret dari environment variable dan beri masa berlaku pendek (expiresIn)
     const token = jwt.sign(
       { sub: user.id, role: user.role, jti: crypto.randomUUID() },
       getJwtSecret(),
       { expiresIn: getJwtExpiresIn() }
     );
-    res.json({ token, expiresIn: getJwtExpiresIn() });
+
+    res.json({
+      token,
+      expiresIn: getJwtExpiresIn(),
+      user: {
+        id: user.id,
+        nama: user.nama,
+        email: user.email,
+        role: user.role,
+      },
+    });
   });
 
-  router.post('/logout', wajibLogin, (_req, res) => {
-    res.json({ pesan: 'Logout berhasil' });
+  router.post('/logout', wajibLogin, (req, res) => {
+    const sekarangDetik = Math.floor(Date.now() / 1000);
+    // Bersihkan token kadaluwarsa lama dan catat jti token saat ini sebagai dicabut
+    db.prepare('DELETE FROM revoked_tokens WHERE expires_at < ?').run(sekarangDetik);
+
+    if (req.user.jti) {
+      const expiresAt = Number(req.user.exp) || sekarangDetik + 900;
+      db.prepare(
+        'INSERT OR IGNORE INTO revoked_tokens (jti, expires_at) VALUES (?, ?)'
+      ).run(req.user.jti, expiresAt);
+    }
+
+    res.json({ pesan: 'Logout berhasil dan token telah dicabut' });
   });
 
   router.get('/me', wajibLogin, (req, res) => {

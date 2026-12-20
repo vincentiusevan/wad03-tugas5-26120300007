@@ -1,9 +1,10 @@
 import express from 'express';
-import { wajibLogin, wajibPeran } from '../middleware/auth.js';
+import { wajibPeran } from '../middleware/auth.js';
 
-export function createAdminRouter(db) {
+export function createAdminRouter(db, wajibLogin) {
   const router = express.Router();
 
+  // Endpoint khusus admin: daftar semua pengguna + jumlah tugas (1 query JOIN, tanpa N+1, tanpa password_hash)
   router.get('/users', wajibLogin, wajibPeran('admin'), (_req, res) => {
     const rows = db
       .prepare(
@@ -21,6 +22,9 @@ export function createAdminRouter(db) {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
       return res.status(400).json({ error: 'ID pengguna tidak valid' });
+    }
+    if (id === req.user.sub) {
+      return res.status(400).json({ error: 'Admin tidak dapat menghapus akunnya sendiri' });
     }
     const result = db.prepare('DELETE FROM users WHERE id = ?').run(id);
     if (result.changes === 0) {
